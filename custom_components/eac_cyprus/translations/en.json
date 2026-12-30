@@ -23,7 +23,8 @@
           "billing_day": "Billing period start day",
           "billing_months": "Periods start in",
           "tariff": "Tariff",
-          "fixed_fees": "Fixed fees per bill (excl. VAT)"
+          "fixed_fees": "Fixed fees per bill (excl. VAT)",
+          "vat_percent": "VAT"
         }
       },
       "reauth_confirm": {
@@ -53,6 +54,7 @@
           "billing_months": "Periods start in",
           "tariff": "Tariff",
           "fixed_fees": "Fixed fees per bill (excl. VAT)",
+          "vat_percent": "VAT",
           "scan_hours": "Polling interval",
           "stale_days": "Data-stale threshold",
           "credit_anchor_date": "Known credit: bill start date",
@@ -75,7 +77,7 @@
     "tariff": {
       "options": {
         "01": "01 – Domestic",
-        "02": "02 – Domestic two-rate",
+        "02": "02 – Domestic two-rate (not supported: figures will be wrong)",
         "08": "08 – Vulnerable groups"
       }
     }

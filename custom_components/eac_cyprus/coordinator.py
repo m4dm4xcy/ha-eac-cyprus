@@ -15,12 +15,11 @@ from homeassistant.components.recorder.models import (
 )
 from homeassistant.components.recorder.statistics import (
     async_add_external_statistics,
-    get_last_statistics,
     statistics_during_period,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, UnitOfEnergy
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_create_clientsession, async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -40,6 +39,7 @@ from .api import (
 from .billing import (
     Bill,
     billing_period,
+    changed_statistics,
     daily_totals,
     estimate,
     hourly_profile,
@@ -59,6 +59,7 @@ from .const import (
     CONF_SERVICE_POINT,
     CONF_STALE_DAYS,
     CONF_TARIFF,
+    CONF_VAT,
     DAILY_DAYS,
     DEFAULT_BILLING_DAY,
     DEFAULT_BILLING_MONTHS,
@@ -66,6 +67,7 @@ from .const import (
     DEFAULT_SCAN_HOURS,
     DEFAULT_STALE_DAYS,
     DEFAULT_TARIFF,
+    DEFAULT_VAT,
     DOMAIN,
     FULL_HISTORY_YEARS,
     HISTORY_DAYS,
@@ -75,7 +77,10 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
-MAX_FORBIDDEN = 3  # refused logins (HTTP 403) in a row before asking for the password again
+# A refused login (HTTP 403) can be a temporary block: ask for the password again only after this many
+# refusals in a row, spread over at least this long (Home Assistant retries a failed setup within seconds).
+MAX_FORBIDDEN = 3
+MIN_FORBIDDEN_TIME = timedelta(minutes=5)
 KINDS = (("consumption", "EAC grid consumption"), ("export", "EAC grid export"),
          ("cost", "EAC grid cost"), ("compensation", "EAC grid compensation"))
 
@@ -122,7 +127,6 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
         self.client = EacClient(async_create_clientsession(hass), entry.data[CONF_EMAIL], entry.data[CONF_PASSWORD])
         self._first_run = True
         self._lock = asyncio.Lock()  # one download/import at a time
-        self._forbidden = 0
         self._live_rates: dict[str, float] | None = None
         self._costs_pending = True  # the full window still has to be written with real prices
         self._anchor_warned = False
@@ -142,16 +146,14 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
         try:
             await self.client.login()
         except EacForbiddenError as err:
-            # Can be a temporary block. ConfigEntryAuthFailed stops polling, so be sure first.
-            self._forbidden += 1
-            if self._first_run or self._forbidden >= MAX_FORBIDDEN:
+            if self._really_forbidden():
                 raise ConfigEntryAuthFailed(str(err)) from err
             raise UpdateFailed(str(err)) from err
         except EacAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except EacError as err:
             raise UpdateFailed(str(err)) from err
-        self._forbidden = 0
+        self._refusals.pop(self.config_entry.entry_id, None)
         try:
             raw = await self.client.download_xlsx(self.sp_id, days, until)
             return await self.hass.async_add_executor_job(parse_xlsx, raw)
@@ -159,6 +161,26 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
             raise
         except EacError as err:  # includes 401/403: the password was accepted a moment ago
             raise UpdateFailed(str(err)) from err
+
+    @property
+    def _refusals(self) -> dict[str, tuple[int, datetime]]:
+        """Refused logins per entry; kept in hass.data because every setup retry makes a new coordinator."""
+        return self.hass.data.setdefault(f"{DOMAIN}_refusals", {})
+
+    def _really_forbidden(self) -> bool:
+        """Count a refused login; True once it no longer looks temporary."""
+        now = datetime.now(UTC)
+        count, since = self._refusals.get(self.config_entry.entry_id, (0, now))
+        self._refusals[self.config_entry.entry_id] = (count + 1, since)
+        return count + 1 >= MAX_FORBIDDEN and now - since >= MIN_FORBIDDEN_TIME
+
+    async def _wait_for_recorder(self) -> None:
+        """Let queued statistics reach the database before reading them back.
+
+        Not while Home Assistant starts: the recorder only works through its queue after that.
+        """
+        if self.hass.state is CoreState.running:
+            await get_instance(self.hass).async_block_till_done()
 
     async def _rates(self) -> tuple[dict[str, float], bool]:
         """Current prices, else the last live ones, else the built-in fallback. Returns (rates, live)."""
@@ -177,6 +199,7 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
             readings = await self._download(days)
         except EacFormatError as err:
             raise UpdateFailed(str(err)) from err
+        await self._wait_for_recorder()
         if self._first_run:
             await get_instance(self.hass).async_add_executor_job(self._load_history)
         self._imp.update(readings.imported)
@@ -184,9 +207,9 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
         self._imp = dict(sorted(self._imp.items()))
         self._exp = dict(sorted(self._exp.items()))
         rates, live = await self._rates()
-        p_imp, p_exp = kwh_prices(rates)
+        p_imp, p_exp = kwh_prices(rates, self._vat)
         if readings.imported:
-            await self._import_all(readings.imported, readings.exported, p_imp, p_exp, reset=False)
+            await self._import_all(readings.imported, readings.exported, p_imp, p_exp)
             if self._live_rates:
                 self._costs_pending = False
         self._first_run = False
@@ -203,7 +226,7 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
                     target[datetime.fromtimestamp(row["start"], UTC)] = float(row["state"])
 
     async def async_import_full_history(self) -> dict:
-        """Download everything the portal has (year by year) and rewrite all statistics from zero."""
+        """Download everything the portal has (year by year) and correct all statistics."""
         async with self._lock:
             return await self._import_full_history()
 
@@ -223,14 +246,16 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
                 raise UpdateFailed(str(err)) from err
             if not r.imported:
                 break
-            imp.update(r.imported)
-            exp.update(r.exported)
+            # the years overlap: keep the newer download, the older one can end half-way through an hour
+            imp = {**r.imported, **imp}
+            exp = {**r.exported, **exp}
             until -= timedelta(days=365)
         imp, exp = dict(sorted(imp.items())), dict(sorted(exp.items()))
         if not imp:
             return {"hours": 0}
-        p_imp, p_exp = kwh_prices(rates)
-        await self._import_all(imp, exp, p_imp, p_exp, reset=True)
+        p_imp, p_exp = kwh_prices(rates, self._vat)
+        await self._wait_for_recorder()
+        await self._import_all(imp, exp, p_imp, p_exp)
         self._imp.update(imp)
         self._exp.update(exp)
         self._imp = dict(sorted(self._imp.items()))
@@ -241,26 +266,26 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
         return {"hours": len(imp), "from": first, "import_kwh": round(sum(imp.values()), 1),
                 "export_kwh": round(sum(exp.values()), 1)}
 
-    async def _import_all(self, imp, exp, p_imp: float, p_exp: float, reset: bool) -> None:
-        await self._import(imp, "consumption", UnitOfEnergy.KILO_WATT_HOUR, 1.0, reset)
-        await self._import(exp, "export", UnitOfEnergy.KILO_WATT_HOUR, 1.0, reset)
+    async def _import_all(self, imp, exp, p_imp: float, p_exp: float) -> None:
+        await self._import(imp, "consumption", UnitOfEnergy.KILO_WATT_HOUR, 1.0)
+        await self._import(exp, "export", UnitOfEnergy.KILO_WATT_HOUR, 1.0)
         if not self._live_rates:
             _LOGGER.warning("No live electricity prices yet: cost statistics are not updated")
             return
-        await self._import(imp, "cost", "EUR", p_imp, reset)
-        await self._import(exp, "compensation", "EUR", p_exp, reset)
+        await self._import(imp, "cost", "EUR", p_imp)
+        await self._import(exp, "compensation", "EUR", p_exp)
 
-    async def _import(self, hours: dict[datetime, float], kind: str, unit: str, factor: float, reset: bool) -> None:
-        """Write hourly values as an external statistic, continuing the running sum."""
+    async def _import(self, hours: dict[datetime, float], kind: str, unit: str, factor: float) -> None:
+        """Write the hourly values that changed as an external statistic, continuing the running sum."""
         if not hours:
             return
         sid = self.stat_id(kind)
         first = next(iter(hours))
-        total = 0.0 if reset else await get_instance(self.hass).async_add_executor_job(self._sum_before, sid, first)
-        stats: list[StatisticData] = []
-        for hour, value in hours.items():
-            total += value * factor
-            stats.append(StatisticData(start=hour, state=round(value * factor, 4), sum=round(total, 4)))
+        total, stored = await get_instance(self.hass).async_add_executor_job(self._stored, sid, first)
+        rows = changed_statistics({hour: value * factor for hour, value in hours.items()}, stored, total)
+        if not rows:
+            return
+        stats = [StatisticData(start=hour, state=value, sum=running) for hour, value, running in rows]
         meta = StatisticMetaData(
             mean_type=StatisticMeanType.NONE,
             has_sum=True,
@@ -272,15 +297,24 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
         )
         async_add_external_statistics(self.hass, meta, stats)
 
-    def _sum_before(self, sid: str, first: datetime) -> float:
-        """Running sum of `sid` at the last hour before `first` (0 if none)."""
-        rows = statistics_during_period(self.hass, first - timedelta(days=60), first, {sid}, "hour", None, {"sum"})
-        if rows.get(sid):
-            return float(rows[sid][-1]["sum"] or 0)
-        last = get_last_statistics(self.hass, 1, sid, True, {"sum"})
-        if last.get(sid) and last[sid][0]["start"] < first.timestamp():
-            return float(last[sid][0]["sum"] or 0)
-        return 0.0
+    def _stored(self, sid: str, first: datetime) -> tuple[float, dict[datetime, tuple[float, float]]]:
+        """Running sum of `sid` just before `first` (0 if none) and its (value, sum) rows from `first` on."""
+        total = 0.0
+        for start in (first - timedelta(days=60), datetime.fromtimestamp(0, UTC)):
+            before = statistics_during_period(self.hass, start, first, {sid}, "hour", None, {"sum"}).get(sid)
+            if before:
+                total = float(before[-1]["sum"] or 0)
+                break
+        rows = statistics_during_period(self.hass, first, None, {sid}, "hour", None, {"state", "sum"}).get(sid, [])
+        return total, {
+            datetime.fromtimestamp(row["start"], UTC): (float(row["state"] or 0), float(row["sum"] or 0))
+            for row in rows
+        }
+
+    @property
+    def _vat(self) -> float:
+        """VAT as a fraction."""
+        return float(self._opt(CONF_VAT, DEFAULT_VAT)) / 100
 
     # ------------------------------------------------------------------ figures
     def _credit_start(self, day: int, months: str) -> tuple[datetime | None, float]:
@@ -318,12 +352,13 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
         credit = 0.0
         c_start, c0 = self._credit_start(day, months)
         if c_start is not None and c_start <= start:
-            periods, credit = period_history(r_imp, r_exp, day, months, c_start, start, c0, rates, fees)
+            periods, credit = period_history(r_imp, r_exp, day, months, c_start, start, c0, rates, fees,
+                                             self._vat)
 
-        bill = estimate(sum_between(r_imp, start, end), sum_between(r_exp, start, end), credit, rates, fees)
+        bill = estimate(sum_between(r_imp, start, end), sum_between(r_exp, start, end), credit, rates, fees, self._vat)
         data_until = (max(r_imp) + timedelta(hours=1)).astimezone(TZ) if r_imp else None
         frac = ((data_until - start) / (end - start)) if data_until and data_until > start else 0
-        projected = project(bill, frac, rates, fees).total
+        projected = project(bill, frac, rates, fees, self._vat).total
 
         last_day = last_imp = last_exp = None
         profile: list = []

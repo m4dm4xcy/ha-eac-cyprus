@@ -21,6 +21,7 @@ _LOGGER = logging.getLogger(__name__)
 TZ = ZoneInfo(TZ_NAME)
 UTC = ZoneInfo("UTC")
 MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024
+MAX_RATES_BYTES = 1024 * 1024
 MAX_UNPACKED_BYTES = 250 * 1024 * 1024
 MAX_RATE = 2.0  # €/kWh; anything above is a broken answer, not a price
 
@@ -58,6 +59,16 @@ class Readings:
     exported: dict[datetime, float] = field(default_factory=dict)
 
 
+async def _read_limited(resp: aiohttp.ClientResponse, limit: int) -> bytes:
+    """Read a response body, giving up as soon as it is larger than `limit` bytes."""
+    body = bytearray()
+    async for chunk in resp.content.iter_chunked(65536):
+        body += chunk
+        if len(body) > limit:
+            raise EacError("The response is too large")
+    return bytes(body)
+
+
 class EacClient:
     """Minimal async client for the EAC portal."""
 
@@ -71,7 +82,9 @@ class EacClient:
         """Send one request and return the body; every failure becomes an EacError."""
         try:
             async with self._session.request(
-                method, f"{PORTAL}/{path}", timeout=aiohttp.ClientTimeout(total=timeout), **kwargs
+                method, f"{PORTAL}/{path}", timeout=aiohttp.ClientTimeout(total=timeout),
+                allow_redirects=False,  # a redirect would resend the password to wherever it points
+                **kwargs,
             ) as resp:
                 if resp.status == 401:
                     raise EacAuthError(f"{path}: HTTP 401")
@@ -79,12 +92,7 @@ class EacClient:
                     raise EacForbiddenError(f"{path}: HTTP 403")
                 if resp.status != 200:
                     raise EacError(f"{path}: HTTP {resp.status}")
-                body = bytearray()
-                async for chunk in resp.content.iter_chunked(65536):
-                    body += chunk
-                    if len(body) > MAX_DOWNLOAD_BYTES:
-                        raise EacError(f"{path}: response is too large")
-                return bytes(body)
+                return await _read_limited(resp, MAX_DOWNLOAD_BYTES)
         except (aiohttp.ClientError, TimeoutError) as err:
             raise EacError(f"Cannot reach EAC portal: {err or type(err).__name__}") from err
 
@@ -203,8 +211,8 @@ async def fetch_rates(session: aiohttp.ClientSession, tariff: str) -> tuple[dict
             headers={"User-Agent": "home-assistant-eac-cyprus"},
         ) as resp:
             resp.raise_for_status()
-            data = (await resp.json(content_type=None))["breakdown"]
-    except (aiohttp.ClientError, KeyError, TypeError, ValueError, TimeoutError) as err:
+            data = json.loads(await _read_limited(resp, MAX_RATES_BYTES))["breakdown"]
+    except (EacError, aiohttp.ClientError, KeyError, TypeError, ValueError, TimeoutError) as err:
         _LOGGER.warning("Electricity rates API unavailable, using fallback prices: %s", err or type(err).__name__)
         return dict(FALLBACK_RATES), False
     return check_rates(data)

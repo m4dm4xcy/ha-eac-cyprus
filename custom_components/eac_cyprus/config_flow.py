@@ -31,12 +31,14 @@ from .const import (
     CONF_STALE_DAYS,
     CONF_SERVICE_POINT,
     CONF_TARIFF,
+    CONF_VAT,
     DEFAULT_BILLING_DAY,
     DEFAULT_BILLING_MONTHS,
     DEFAULT_FIXED_FEES,
     DEFAULT_SCAN_HOURS,
     DEFAULT_STALE_DAYS,
     DEFAULT_TARIFF,
+    DEFAULT_VAT,
     DOMAIN,
 )
 
@@ -58,6 +60,9 @@ def billing_schema(defaults: Mapping[str, Any]) -> vol.Schema:
             ),
             vol.Required(CONF_FIXED_FEES, default=defaults.get(CONF_FIXED_FEES, DEFAULT_FIXED_FEES)): NumberSelector(
                 NumberSelectorConfig(min=0, max=100, step=0.01, mode=NumberSelectorMode.BOX, unit_of_measurement="€")
+            ),
+            vol.Required(CONF_VAT, default=defaults.get(CONF_VAT, DEFAULT_VAT)): NumberSelector(
+                NumberSelectorConfig(min=0, max=30, step=0.1, mode=NumberSelectorMode.BOX, unit_of_measurement="%")
             ),
         }
     )

@@ -63,6 +63,10 @@ class FakeSession:
         self.status, self.body, self.error = status, body, error
 
     def request(self, *args, **kwargs):
+        assert kwargs["allow_redirects"] is False
+        return self
+
+    def get(self, *args, **kwargs):
         return self
 
     async def __aenter__(self):
@@ -70,13 +74,14 @@ class FakeSession:
             raise self.error
         async def chunks(size):
             yield self.body
-        return types.SimpleNamespace(status=self.status, content=types.SimpleNamespace(iter_chunked=chunks))
+        return types.SimpleNamespace(status=self.status, raise_for_status=lambda: None, content=types.SimpleNamespace(iter_chunked=chunks))
 
     async def __aexit__(self, *args):
         return False
 
 
 @pytest.mark.parametrize(("session", "error"), [
+    (FakeSession(307), api.EacError),
     (FakeSession(401), api.EacAuthError),
     (FakeSession(403), api.EacForbiddenError),
     (FakeSession(500), api.EacError),
@@ -97,3 +102,12 @@ def test_login_ok():
     client = api.EacClient(FakeSession(body=json.dumps({"jwt": "t"}).encode()), "a", "b")
     asyncio.run(client.login())
     assert client._headers() == {"Authorization": "Bearer t"}
+
+
+def test_fetch_rates():
+    good = dict(const.FALLBACK_RATES, electricityGeneration=0.2)
+    ok = FakeSession(body=json.dumps({"breakdown": good}).encode())
+    assert asyncio.run(api.fetch_rates(ok, "01")) == (good, True)
+    for bad in (FakeSession(body=b" " * (api.MAX_RATES_BYTES + 1)), FakeSession(body=b"[]"), FakeSession(body=b"<html>"),
+                FakeSession(error=TimeoutError())):
+        assert asyncio.run(api.fetch_rates(bad, "01")) == (const.FALLBACK_RATES, False)

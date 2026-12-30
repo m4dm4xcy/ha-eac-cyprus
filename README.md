@@ -28,7 +28,7 @@ On the first run it downloads about 13 months of history.
 - Import price and export credit (€/kWh, VAT included)
 - Data available until
 
-The bill estimate reproduces the EAC bill lines: electricity generation, fuel adjustment, network use, public service obligation, fixed fees, VAT 5 % and the RES & EE fund. Prices come from the [Cyprus electricity cost API](https://electricity-calculator.cy/api/) and follow the monthly fuel adjustment.
+The bill estimate reproduces the EAC bill lines: electricity generation, fuel adjustment, network use, public service obligation, fixed fees, VAT (5 % unless you change it) and the RES & EE fund. Prices come from the [Cyprus electricity cost API](https://electricity-calculator.cy/api/) and follow the monthly fuel adjustment.
 
 
 ## Dashboard card (built in)
@@ -61,19 +61,20 @@ Shows bill so far vs projected with period progress, imported/exported/billable 
 
 ## Actions
 
-- `eac_cyprus.import_full_history` — download everything the portal has (up to 6 years) and rebuild the statistics from zero.
+- `eac_cyprus.import_full_history` — download everything the portal has (up to 6 years) and correct the statistics.
 - `eac_cyprus.refresh` — fetch now.
 
 Only administrators and automations can run them.
 
 ## Options
 
-Billing day/months, tariff, fixed fees, polling interval, data-stale threshold and an optional **known credit units** anchor (bill start date + kWh carried in, as printed on a bill) so credit is chained exactly instead of assuming 0.
+Billing day/months, tariff, fixed fees, VAT, polling interval, data-stale threshold and an optional **known credit units** anchor (bill start date + kWh carried in, as printed on a bill) so credit is chained exactly instead of assuming 0.
 
 Diagnostics: `Data lag`, `Last update`, `Data available until` and a `Data stale` problem binary sensor.
 
 ## Requirements
 
+- Home Assistant 2025.11 or newer.
 - An EAC smart meter.
 - An account on [meterreading-dso.eac.com.cy](https://meterreading-dso.eac.com.cy) with your supply registered (if you can download the "readings & consumption" XLSX there, this integration will work).
 
@@ -107,6 +108,7 @@ You can change the billing settings later under *Configure*.
 - **Cost history uses today's prices** for every hour, so older periods are an estimate, not what you actually paid.
 - If the price API is down, the last known prices are used. Cost history is not written until real prices have been received once.
 - The projected bill scales the imported and exported kWh so far to the full period, then applies the carried-in credit and fixed fees once.
+- **Two-rate tariff (02) is not supported yet:** one energy price is used for every hour, so its figures will be wrong.
 - Your password is stored in Home Assistant's config entry, like any other integration that logs in to a cloud service.
 
 ## Ελληνικά
