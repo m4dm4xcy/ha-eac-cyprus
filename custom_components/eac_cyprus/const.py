@@ -36,7 +36,11 @@ DEFAULT_FIXED_FEES = 8.94
 DEFAULT_VAT = 5.0  # percent
 UPDATE_INTERVAL = timedelta(hours=6)
 HISTORY_DAYS = 400  # downloaded on the first run
-REFRESH_DAYS = 150  # downloaded on every later run (covers current + 2 previous bills)
+REFRESH_DAYS = 150  # downloaded after a restart and once a week, to pick up late corrections
+RECENT_DAYS = 14  # downloaded on every other run
+REFRESH_INTERVAL = timedelta(days=7)
+RATES_INTERVAL = timedelta(hours=12)  # prices change about once a month
+TOKEN_REUSE = timedelta(hours=12)  # the portal's tokens last 24 hours
 
 # Fallback prices (tariff 01, €/kWh excl. VAT) if the rates API is unreachable
 FALLBACK_RATES = {

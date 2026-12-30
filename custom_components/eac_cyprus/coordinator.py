@@ -15,6 +15,7 @@ from homeassistant.components.recorder.models import (
 )
 from homeassistant.components.recorder.statistics import (
     async_add_external_statistics,
+    get_last_statistics,
     statistics_during_period,
 )
 from homeassistant.config_entries import ConfigEntry
@@ -73,7 +74,10 @@ from .const import (
     HISTORY_DAYS,
     MONTHS_KEPT,
     PROFILE_DAYS,
+    RATES_INTERVAL,
+    RECENT_DAYS,
     REFRESH_DAYS,
+    REFRESH_INTERVAL,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -128,7 +132,10 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
         self._first_run = True
         self._lock = asyncio.Lock()  # one download/import at a time
         self._live_rates: dict[str, float] | None = None
+        self._live_rates_at: datetime | None = None
         self._costs_pending = True  # the full window still has to be written with real prices
+        self._refreshed_at: datetime | None = None  # last download of REFRESH_DAYS or more
+        self._force = False
         self._anchor_warned = False
         # hourly readings kept in memory between polls (UTC hour -> kWh)
         self._imp: dict[datetime, float] = {}
@@ -142,9 +149,10 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
         return self.config_entry.options.get(key, self.config_entry.data.get(key, default))
 
     # ------------------------------------------------------------------ polling
-    async def _download(self, days: int, until: datetime | None = None) -> Readings:
+    async def _download(self, days: int, until: datetime | None = None, retry: bool = True) -> Readings:
+        """Download a report, logging in only when needed. A rejected token is replaced once."""
         try:
-            await self.client.login()
+            await self.client.ensure_login()
         except EacForbiddenError as err:
             if self._really_forbidden():
                 raise ConfigEntryAuthFailed(str(err)) from err
@@ -159,7 +167,12 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
             return await self.hass.async_add_executor_job(parse_xlsx, raw)
         except EacFormatError:
             raise
-        except EacError as err:  # includes 401/403: the password was accepted a moment ago
+        except EacAuthError as err:
+            self.client.forget_token()  # it may have been revoked: log in again next time
+            if retry:
+                return await self._download(days, until, retry=False)
+            raise UpdateFailed(str(err)) from err
+        except EacError as err:
             raise UpdateFailed(str(err)) from err
 
     @property
@@ -184,21 +197,61 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
 
     async def _rates(self) -> tuple[dict[str, float], bool]:
         """Current prices, else the last live ones, else the built-in fallback. Returns (rates, live)."""
+        now = datetime.now(UTC)
+        if self._live_rates and self._live_rates_at and now - self._live_rates_at < RATES_INTERVAL:
+            return self._live_rates, True
         rates, live = await fetch_rates(async_get_clientsession(self.hass), self._opt(CONF_TARIFF, DEFAULT_TARIFF))
         if live:
             self._live_rates = rates
+            self._live_rates_at = now
         return (self._live_rates or rates), live
 
     async def _async_update_data(self) -> EacData:
         async with self._lock:
             return await self._update()
 
+    async def async_force_refresh(self) -> None:
+        """Download now, even if yesterday's readings are already here."""
+        self._force = True
+        await self.async_request_refresh()
+
+    def _has_recent_history(self) -> bool:
+        """True if the recorder already holds readings that a REFRESH_DAYS download connects to."""
+        oldest = (datetime.now(UTC) - timedelta(days=REFRESH_DAYS - 2)).timestamp()
+        for kind in ("consumption", "export"):
+            sid = self.stat_id(kind)
+            last = get_last_statistics(self.hass, 1, sid, True, {"sum"}).get(sid)
+            if not last or last[0]["start"] < oldest:
+                return False
+        return True
+
+    async def _days_to_download(self) -> int:
+        """How much to download now; 0 if EAC cannot have anything new yet."""
+        if self._first_run:
+            known = await get_instance(self.hass).async_add_executor_job(self._has_recent_history)
+            return REFRESH_DAYS if known else HISTORY_DAYS
+        if not self._imp:
+            return HISTORY_DAYS
+        now = datetime.now(TZ)
+        until = next(reversed(self._imp)) + timedelta(hours=1)
+        if self._refreshed_at is None or now - self._refreshed_at >= REFRESH_INTERVAL:
+            days = REFRESH_DAYS
+        elif not self._force and until >= now.replace(hour=0, minute=0, second=0, microsecond=0):
+            return 0  # readings are published a day late and yesterday is complete
+        else:
+            days = RECENT_DAYS
+        return min(HISTORY_DAYS, max(days, (now - until).days + RECENT_DAYS))
+
     async def _update(self) -> EacData:
-        days = HISTORY_DAYS if self._first_run or self._costs_pending else REFRESH_DAYS
-        try:
-            readings = await self._download(days)
-        except EacFormatError as err:
-            raise UpdateFailed(str(err)) from err
+        readings = Readings()
+        if days := await self._days_to_download():
+            try:
+                readings = await self._download(days)
+            except EacFormatError as err:
+                raise UpdateFailed(str(err)) from err
+            self._force = False
+            if days >= REFRESH_DAYS:
+                self._refreshed_at = datetime.now(TZ)
         await self._wait_for_recorder()
         if self._first_run:
             await get_instance(self.hass).async_add_executor_job(self._load_history)
@@ -208,10 +261,17 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
         self._exp = dict(sorted(self._exp.items()))
         rates, live = await self._rates()
         p_imp, p_exp = kwh_prices(rates, self._vat)
-        if readings.imported:
-            await self._import_all(readings.imported, readings.exported, p_imp, p_exp)
-            if self._live_rates:
-                self._costs_pending = False
+        await self._import_energy(readings.imported, readings.exported)
+        if not self._live_rates:
+            _LOGGER.warning("No live electricity prices yet: cost statistics are not updated")
+        elif self._costs_pending:
+            # hours saved earlier without a cost are included
+            first = datetime.now(UTC) - timedelta(days=HISTORY_DAYS)
+            await self._import_costs({h: v for h, v in self._imp.items() if h >= first},
+                                     {h: v for h, v in self._exp.items() if h >= first}, p_imp, p_exp)
+            self._costs_pending = not self._imp
+        else:
+            await self._import_costs(readings.imported, readings.exported, p_imp, p_exp)
         self._first_run = False
         return await self.hass.async_add_executor_job(self._build, rates, live, p_imp, p_exp)
 
@@ -255,7 +315,9 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
             return {"hours": 0}
         p_imp, p_exp = kwh_prices(rates, self._vat)
         await self._wait_for_recorder()
-        await self._import_all(imp, exp, p_imp, p_exp)
+        await self._import_energy(imp, exp)
+        await self._import_costs(imp, exp, p_imp, p_exp)
+        self._refreshed_at = datetime.now(TZ)
         self._imp.update(imp)
         self._exp.update(exp)
         self._imp = dict(sorted(self._imp.items()))
@@ -266,12 +328,11 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
         return {"hours": len(imp), "from": first, "import_kwh": round(sum(imp.values()), 1),
                 "export_kwh": round(sum(exp.values()), 1)}
 
-    async def _import_all(self, imp, exp, p_imp: float, p_exp: float) -> None:
+    async def _import_energy(self, imp, exp) -> None:
         await self._import(imp, "consumption", UnitOfEnergy.KILO_WATT_HOUR, 1.0)
         await self._import(exp, "export", UnitOfEnergy.KILO_WATT_HOUR, 1.0)
-        if not self._live_rates:
-            _LOGGER.warning("No live electricity prices yet: cost statistics are not updated")
-            return
+
+    async def _import_costs(self, imp, exp, p_imp: float, p_exp: float) -> None:
         await self._import(imp, "cost", "EUR", p_imp)
         await self._import(exp, "compensation", "EUR", p_exp)
 
@@ -300,7 +361,7 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
     def _stored(self, sid: str, first: datetime) -> tuple[float, dict[datetime, tuple[float, float]]]:
         """Running sum of `sid` just before `first` (0 if none) and its (value, sum) rows from `first` on."""
         total = 0.0
-        for start in (first - timedelta(days=60), datetime.fromtimestamp(0, UTC)):
+        for start in (first - timedelta(days=2), first - timedelta(days=60), datetime.fromtimestamp(0, UTC)):
             before = statistics_during_period(self.hass, start, first, {sid}, "hour", None, {"sum"}).get(sid)
             if before:
                 total = float(before[-1]["sum"] or 0)

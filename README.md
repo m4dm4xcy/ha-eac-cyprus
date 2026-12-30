@@ -103,7 +103,7 @@ You can change the billing settings later under *Configure*.
 
 ## Good to know
 
-- **Data is a day late.** EAC publishes the readings the next day, so the Energy dashboard always shows up to yesterday. The integration checks every 6 hours.
+- **Data is a day late.** EAC publishes the readings the next day, so the Energy dashboard always shows up to yesterday. The integration checks every 6 hours, but once yesterday is complete it downloads nothing more until the next day (`eac_cyprus.refresh` always downloads). A normal download covers 14 days; once a week and after a restart it covers 150 days, to pick up late corrections.
 - **Net metering:** each exported kWh offsets an imported kWh, but the network charge and PSO are still paid on every imported kWh. Extra exports become credit units for the next bill. Credit is counted from the oldest complete billing period the integration has readings for (about 13 months back on the first run), assuming no credit before that. Readings are kept in Home Assistant's statistics, so this does not change after a restart.
 - **Cost history uses today's prices** for every hour, so older periods are an estimate, not what you actually paid.
 - If the price API is down, the last known prices are used. Cost history is not written until real prices have been received once.

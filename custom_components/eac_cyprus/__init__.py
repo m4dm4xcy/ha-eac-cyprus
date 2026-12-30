@@ -72,7 +72,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async def refresh(call: ServiceCall) -> None:
         await _require_admin(call)
         for entry in _entries():
-            await entry.runtime_data.async_request_refresh()
+            await entry.runtime_data.async_force_refresh()
 
     hass.services.async_register(DOMAIN, "import_full_history", import_full_history,
                                  supports_response=SupportsResponse.OPTIONAL)

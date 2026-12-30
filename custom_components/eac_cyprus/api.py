@@ -9,13 +9,14 @@ import io
 import json
 import logging
 import math
+import time
 from typing import Any
 import zipfile
 from zoneinfo import ZoneInfo
 
 import aiohttp
 
-from .const import FALLBACK_RATES, PORTAL, RATES_URL, TZ_NAME
+from .const import FALLBACK_RATES, PORTAL, RATES_URL, TOKEN_REUSE, TZ_NAME
 
 _LOGGER = logging.getLogger(__name__)
 TZ = ZoneInfo(TZ_NAME)
@@ -77,6 +78,7 @@ class EacClient:
         self._email = email
         self._password = password
         self._jwt: str | None = None
+        self._jwt_time = 0.0
 
     async def _request(self, method: str, path: str, timeout: int, **kwargs: Any) -> bytes:
         """Send one request and return the body; every failure becomes an EacError."""
@@ -107,6 +109,16 @@ class EacClient:
         if not isinstance(jwt, str) or not jwt:
             raise EacError("Login: unexpected response from the EAC portal")
         self._jwt = jwt
+        self._jwt_time = time.monotonic()
+
+    async def ensure_login(self) -> None:
+        """Log in unless the current token is recent enough to use again."""
+        if not self._jwt or time.monotonic() - self._jwt_time > TOKEN_REUSE.total_seconds():
+            await self.login()
+
+    def forget_token(self) -> None:
+        """Make the next `ensure_login` log in again."""
+        self._jwt = None
 
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._jwt}"}

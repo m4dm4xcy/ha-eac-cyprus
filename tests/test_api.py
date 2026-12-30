@@ -111,3 +111,19 @@ def test_fetch_rates():
     for bad in (FakeSession(body=b" " * (api.MAX_RATES_BYTES + 1)), FakeSession(body=b"[]"), FakeSession(body=b"<html>"),
                 FakeSession(error=TimeoutError())):
         assert asyncio.run(api.fetch_rates(bad, "01")) == (const.FALLBACK_RATES, False)
+
+
+def test_token_is_reused():
+    client = api.EacClient(FakeSession(body=json.dumps({"jwt": "t"}).encode()), "a", "b")
+    logins, real = [], client.login
+    async def login():
+        logins.append(1); await real()
+    client.login = login
+    async def scenario():
+        await client.ensure_login(); await client.ensure_login()
+        assert len(logins) == 1
+        client.forget_token(); await client.ensure_login()
+        assert len(logins) == 2
+        client._jwt_time -= const.TOKEN_REUSE.total_seconds() + 1; await client.ensure_login()
+        assert len(logins) == 3
+    asyncio.run(scenario())
