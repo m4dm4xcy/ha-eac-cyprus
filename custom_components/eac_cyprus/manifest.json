@@ -1,6 +1,9 @@
 {
   "domain": "eac_cyprus",
   "name": "EAC Cyprus (Electricity Authority of Cyprus)",
+  "categories": [
+    "energy.meters_monitoring"
+  ],
   "codeowners": [
     "@nikolas22t"
   ],
