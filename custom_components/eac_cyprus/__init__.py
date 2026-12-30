@@ -55,7 +55,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         if not result:
             raise HomeAssistantError("No EAC supply is loaded")
         if all("error" in r for r in result.values()):
-            raise HomeAssistantError("Full history not imported: " + "; ".join(f"{sp}: {r['error']}" for sp, r in result.items()))
+            errors = "; ".join(f"{sp}: {r['error']}" for sp, r in result.items())
+            raise HomeAssistantError(f"Full history not imported: {errors}")
 
         def _line(r: dict) -> str:
             if "error" in r:

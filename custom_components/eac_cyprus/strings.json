@@ -139,7 +139,7 @@
   "services": {
     "import_full_history": {
       "name": "Import full history",
-      "description": "Download every reading the EAC portal has (up to 6 years) and rebuild the Energy statistics."
+      "description": "Download every reading the EAC portal has (up to 6 years) and correct the Energy statistics."
     },
     "refresh": {
       "name": "Refresh now",

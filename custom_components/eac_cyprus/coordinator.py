@@ -293,7 +293,9 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
     async def _import_full_history(self) -> dict:
         rates, live = await self._rates()
         if not self._live_rates:
-            raise HomeAssistantError("Electricity prices are not available now; full history not imported. Try again later")
+            raise HomeAssistantError(
+                "Electricity prices are not available now; full history not imported. Try again later"
+            )
         imp: dict[datetime, float] = {}
         exp: dict[datetime, float] = {}
         until = datetime.now(TZ)
