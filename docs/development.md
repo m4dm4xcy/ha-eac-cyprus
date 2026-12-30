@@ -17,7 +17,6 @@
 | First run | 400 |
 | After a restart, and once a week | 150 |
 | Other polls | 14, or more if there is a gap to fill |
-| Yesterday is already complete | Nothing, unless `eac_cyprus.refresh` is called |
 | `eac_cyprus.import_full_history` | 366 at a time, up to 6 years |
 
 The login token is reused for 12 hours and replaced once if the portal rejects it. Prices are fetched at most every 12 hours. These numbers are in `const.py`.

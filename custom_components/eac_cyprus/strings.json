@@ -62,7 +62,7 @@
         },
         "data_description": {
           "credit_anchor_date": "Optional. First date of a bill on which you know the credit units carried in (shown on the bill). Leave empty to assume 0 at the oldest downloaded bill.",
-          "scan_hours": "EAC publishes readings about a day late, so every few hours is enough."
+          "scan_hours": "EAC publishes readings hours to a day late, so every few hours is enough."
         }
       }
     }

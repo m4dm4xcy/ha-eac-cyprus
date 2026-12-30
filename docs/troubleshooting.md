@@ -18,7 +18,7 @@ EAC rejected it. Enter the current password. If you changed the *e-mail* of your
 
 ## Missing or late data
 
-**Today is empty.** That is normal: EAC publishes readings the next day.
+**Today is empty or incomplete.** That is normal: EAC publishes readings a few hours to a day later.
 
 **`Data stale` is on.** No new readings arrived for the number of days set in the options. Check whether the portal itself shows newer readings. If it does, run `eac_cyprus.refresh` and look at the log.
 

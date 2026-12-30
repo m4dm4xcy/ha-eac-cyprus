@@ -119,7 +119,7 @@ class EacData:
 
 
 class EacCoordinator(DataUpdateCoordinator[EacData]):
-    """Fetch readings every few hours (EAC publishes them about a day late)."""
+    """Fetch readings every few hours (EAC publishes them hours to a day late)."""
 
     config_entry: ConfigEntry
 
@@ -135,7 +135,6 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
         self._live_rates_at: datetime | None = None
         self._costs_pending = True  # the full window still has to be written with real prices
         self._refreshed_at: datetime | None = None  # last download of REFRESH_DAYS or more
-        self._force = False
         self._anchor_warned = False
         # hourly readings kept in memory between polls (UTC hour -> kWh)
         self._imp: dict[datetime, float] = {}
@@ -210,11 +209,6 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
         async with self._lock:
             return await self._update()
 
-    async def async_force_refresh(self) -> None:
-        """Download now, even if yesterday's readings are already here."""
-        self._force = True
-        await self.async_request_refresh()
-
     def _has_recent_history(self) -> bool:
         """True if the recorder already holds readings that a REFRESH_DAYS download connects to."""
         oldest = (datetime.now(UTC) - timedelta(days=REFRESH_DAYS - 2)).timestamp()
@@ -226,7 +220,7 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
         return True
 
     async def _days_to_download(self) -> int:
-        """How much to download now; 0 if EAC cannot have anything new yet."""
+        """How much to download now."""
         if self._first_run:
             known = await get_instance(self.hass).async_add_executor_job(self._has_recent_history)
             return REFRESH_DAYS if known else HISTORY_DAYS
@@ -236,22 +230,18 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
         until = next(reversed(self._imp)) + timedelta(hours=1)
         if self._refreshed_at is None or now - self._refreshed_at >= REFRESH_INTERVAL:
             days = REFRESH_DAYS
-        elif not self._force and until >= now.replace(hour=0, minute=0, second=0, microsecond=0):
-            return 0  # readings are published a day late and yesterday is complete
         else:
             days = RECENT_DAYS
         return min(HISTORY_DAYS, max(days, (now - until).days + RECENT_DAYS))
 
     async def _update(self) -> EacData:
-        readings = Readings()
-        if days := await self._days_to_download():
-            try:
-                readings = await self._download(days)
-            except EacFormatError as err:
-                raise UpdateFailed(str(err)) from err
-            self._force = False
-            if days >= REFRESH_DAYS:
-                self._refreshed_at = datetime.now(TZ)
+        days = await self._days_to_download()
+        try:
+            readings = await self._download(days)
+        except EacFormatError as err:
+            raise UpdateFailed(str(err)) from err
+        if days >= REFRESH_DAYS:
+            self._refreshed_at = datetime.now(TZ)
         await self._wait_for_recorder()
         if self._first_run:
             await get_instance(self.hass).async_add_executor_job(self._load_history)

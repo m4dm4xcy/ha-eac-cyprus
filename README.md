@@ -65,7 +65,7 @@ Shows bill so far vs projected with period progress, imported/exported/billable 
 
 | Action | What it does |
 |---|---|
-| `eac_cyprus.refresh` | Download the latest readings now, even if yesterday is already complete. |
+| `eac_cyprus.refresh` | Download the latest readings now. |
 | `eac_cyprus.import_full_history` | Download everything the portal has (up to 6 years) and correct the statistics. Run it once if you want more than the first 13 months. |
 
 Only administrators and automations can run them. Both work on every supply you have added.
@@ -142,7 +142,8 @@ Delete the entry in *Settings → Devices & services → EAC Cyprus*, then remov
 
 ## Good to know
 
-- **Data is a day late.** EAC publishes the readings the next day, so the Energy dashboard always shows up to yesterday. The integration checks every 6 hours, but once yesterday is complete it downloads nothing more until the next day (`eac_cyprus.refresh` always downloads). A normal download covers 14 days; once a week and after a restart it covers 150 days, to pick up late corrections.
+- **Data is late.** EAC publishes the readings a few hours to a day later, so today is empty or incomplete. The integration checks every 6 hours. A normal download covers 14 days; once a week and after a restart it covers 150 days, to pick up late corrections.
+- **Bill dates:** EAC reads the meter a day or two earlier or later from bill to bill, while the integration uses the same day every time. An estimated bill can therefore differ by a few kWh.
 - **Net metering:** each exported kWh offsets an imported kWh, but the network charge and PSO are still paid on every imported kWh. Extra exports become credit units for the next bill. Credit is counted from the oldest complete billing period the integration has readings for (about 13 months back on the first run), assuming no credit before that. Readings are kept in Home Assistant's statistics, so this does not change after a restart.
 - **Cost history is an estimate.** Every download writes its hours with the current prices, not the prices of that time. The estimated past bills also use the current prices.
 - If the price API is down, the last known prices are used. Cost history is not written until real prices have been received once.
@@ -162,7 +163,7 @@ Delete the entry in *Settings → Devices & services → EAC Cyprus*, then remov
 
 ## Ελληνικά
 
-Η ενσωμάτωση συνδέεται με τον λογαριασμό σας στην πύλη μετρήσεων της ΑΗΚ, φέρνει την ωριαία κατανάλωση και εξαγωγή του έξυπνου μετρητή στο Energy dashboard του Home Assistant και υπολογίζει τον επόμενο λογαριασμό, μαζί με τον συμψηφισμό μετρήσεων για φωτοβολταϊκά. Τα δεδομένα έρχονται με μία μέρα καθυστέρηση, όπως και στην πύλη της ΑΗΚ.
+Η ενσωμάτωση συνδέεται με τον λογαριασμό σας στην πύλη μετρήσεων της ΑΗΚ, φέρνει την ωριαία κατανάλωση και εξαγωγή του έξυπνου μετρητή στο Energy dashboard του Home Assistant και υπολογίζει τον επόμενο λογαριασμό, μαζί με τον συμψηφισμό μετρήσεων για φωτοβολταϊκά. Τα δεδομένα έρχονται με καθυστέρηση από λίγες ώρες έως μία μέρα, όπως και στην πύλη της ΑΗΚ.
 
 **Τι χρειάζεστε:** Home Assistant 2025.11 ή νεότερο, έξυπνο μετρητή και λογαριασμό στην [πύλη της ΑΗΚ](https://meterreading-dso.eac.com.cy).
 
