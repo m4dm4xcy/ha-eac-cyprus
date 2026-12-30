@@ -68,7 +68,7 @@ function bars(rows, opts = {}) {
       g += `<text x="${x + w / 2}" y="${H - 6}" text-anchor="middle" class="lbl">${esc(opts.fmt ? opts.fmt(r[0]) : r[0])}</text>`;
   });
   const top = maxA;
-  g += `<text x="0" y="12" class="lbl">${top.toFixed(top < 10 ? 1 : 0)}</text>`;
+  g += `<text x="0" y="${mid - maxA / scale + 4}" class="lbl">${top.toFixed(top < 10 ? 1 : 0)}</text>`;
   g += `<line x1="30" x2="${W}" y1="${mid}" y2="${mid}" class="axis"/>`;
   if (opts.avg != null) {
     const y = mid - opts.avg / scale;
