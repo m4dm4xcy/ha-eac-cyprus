@@ -66,3 +66,13 @@ The tests do not need Home Assistant or an EAC account. `tests/test_billing.py` 
 To see the card with sample data, open `docs/demo.html` in a browser. Add `?dark=1`, `?lang=el` or `?views=bill,daily` to change it.
 
 When you change a text, update `strings.json`, `translations/en.json` (the same content) and `translations/el.json`. Never commit real readings, supply numbers or addresses.
+
+# Keep the docs up to date
+
+Update the docs in the same change as the code:
+
+| If you change | Update |
+|---|---|
+| An option, action, sensor, default or requirement | `README.md`, and its Greek section if it is mentioned there |
+| A log or error message, or how a problem shows up | `docs/troubleshooting.md` |
+| Downloads, statistics, the bill formula, files or tests | `docs/development.md` |

@@ -9,7 +9,7 @@ const VERSION = "0.2.0";
 
 const T = {
   en: {
-    title: "Electricity (EAC)", so_far: "Bill so far", projected: "Projected bill", period: "Billing period",
+    title: "Electricity (EAC)", so_far: "Bill so far", projected: "Projected bill",
     day: "Day", of: "of", import: "Imported", export: "Exported", billable: "Billable",
     credit_in: "Credit carried in", credit_out: "Credit to next bill", last_day: "Last day",
     daily: "Daily energy", monthly: "Monthly energy", profile: "Average day (last 30 days)",
@@ -17,11 +17,11 @@ const T = {
     stale: "EAC data is late", price: "Import price", credit: "Export credit",
     breakdown: "Bill breakdown", energy: "Energy", fuel: "Fuel adjustment", network: "Network",
     pso: "PSO", fixed: "Fixed fees", vat: "VAT", res: "RES fund", loading: "Waiting for EAC data…",
-    net: "Net", last_bill: "Last bill", no_entity: "No EAC Cyprus overview sensor found.",
-    vs_last: "vs last bill", fallback: "fallback prices",
+    no_entity: "No EAC Cyprus overview sensor found.",
+    fallback: "fallback prices",
   },
   el: {
-    title: "Ρεύμα (ΑΗΚ)", so_far: "Λογαριασμός μέχρι τώρα", projected: "Εκτίμηση λογαριασμού", period: "Περίοδος χρέωσης",
+    title: "Ρεύμα (ΑΗΚ)", so_far: "Λογαριασμός μέχρι τώρα", projected: "Εκτίμηση λογαριασμού",
     day: "Ημέρα", of: "από", import: "Εισαγωγή", export: "Εξαγωγή", billable: "Χρεώσιμες",
     credit_in: "Πιστωτικές μονάδες", credit_out: "Μονάδες για επόμενο", last_day: "Τελευταία ημέρα",
     daily: "Ημερήσια ενέργεια", monthly: "Μηνιαία ενέργεια", profile: "Μέση ημέρα (30 ημέρες)",
@@ -29,8 +29,8 @@ const T = {
     stale: "Καθυστέρηση δεδομένων ΑΗΚ", price: "Τιμή εισαγωγής", credit: "Πίστωση εξαγωγής",
     breakdown: "Ανάλυση λογαριασμού", energy: "Ενέργεια", fuel: "Αναπροσαρμογή καυσίμων", network: "Δίκτυο",
     pso: "ΥΚΩ", fixed: "Πάγια", vat: "ΦΠΑ", res: "Ταμείο ΑΠΕ", loading: "Τα στοιχεία φορτώνουν…",
-    net: "Καθαρό", last_bill: "Τελευταίος λογαριασμός", no_entity: "Δεν βρέθηκε αισθητήρας επισκόπησης ΑΗΚ.",
-    vs_last: "έναντι προηγούμενου", fallback: "εφεδρικές τιμές",
+    no_entity: "Δεν βρέθηκε αισθητήρας επισκόπησης ΑΗΚ.",
+    fallback: "εφεδρικές τιμές",
   },
 };
 const C_IMP = "var(--energy-grid-consumption-color, #488fc2)";

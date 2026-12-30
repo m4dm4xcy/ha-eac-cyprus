@@ -110,18 +110,6 @@ def changed_statistics(new: dict[datetime, float], stored: dict[datetime, tuple[
     return out
 
 
-def carried_credit(imported: dict[datetime, float], exported: dict[datetime, float],
-                   first_start: datetime, current_start: datetime, day: int, months: str) -> float:
-    """Chain credit units through the complete periods between first_start and current_start (credit 0 at first_start)."""
-    credit = 0.0
-    x = first_start
-    while x < current_start:
-        _, nxt = billing_period(x + timedelta(hours=12), day, months)
-        credit = max(0.0, credit + sum_between(exported, x, nxt) - sum_between(imported, x, nxt))
-        x = nxt
-    return credit
-
-
 # ---------------------------------------------------------------- aggregations for cards
 
 def daily_totals(imported: dict[datetime, float], exported: dict[datetime, float], tz, days: int) -> list[list]:

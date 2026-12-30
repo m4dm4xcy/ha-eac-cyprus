@@ -49,7 +49,6 @@ class ServicePoint:
 
     id: str
     address: str
-    meter: str | None = None
 
 
 @dataclass
@@ -129,7 +128,7 @@ class EacClient:
             await self.login()
         raw = await self._request("GET", "servicePoints", 60, headers=self._headers())
         try:
-            return [ServicePoint(sp["id"], sp.get("address") or "", sp.get("serialNumber")) for sp in json.loads(raw)]
+            return [ServicePoint(sp["id"], sp.get("address") or "") for sp in json.loads(raw)]
         except (ValueError, KeyError, TypeError, AttributeError) as err:
             raise EacError("servicePoints: unexpected response from the EAC portal") from err
 

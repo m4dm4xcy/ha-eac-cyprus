@@ -34,7 +34,6 @@ DEFAULT_TARIFF = "01"
 DEFAULT_FIXED_FEES = 8.94
 
 DEFAULT_VAT = 5.0  # percent
-UPDATE_INTERVAL = timedelta(hours=6)
 HISTORY_DAYS = 400  # downloaded on the first run
 REFRESH_DAYS = 150  # downloaded after a restart and once a week, to pick up late corrections
 RECENT_DAYS = 14  # downloaded on every other run
