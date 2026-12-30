@@ -34,6 +34,7 @@ from .billing import (
     kwh_prices,
     monthly_totals,
     period_history,
+    project,
     sum_between,
 )
 from .const import (
@@ -59,7 +60,6 @@ from .const import (
     MONTHS_KEPT,
     PROFILE_DAYS,
     REFRESH_DAYS,
-    VAT,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -242,8 +242,7 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
         bill = estimate(sum_between(r_imp, start, end), sum_between(r_exp, start, end), credit, rates, fees)
         data_until = (max(r_imp) + timedelta(hours=1)).astimezone(TZ) if r_imp else None
         frac = ((data_until - start) / (end - start)) if data_until and data_until > start else 0
-        fixed = fees * (1 + VAT)
-        projected = (bill.total - fixed) / frac + fixed if frac > 0.02 else bill.total
+        projected = project(bill, frac, rates, fees).total
 
         last_day = last_imp = last_exp = None
         profile: list = []

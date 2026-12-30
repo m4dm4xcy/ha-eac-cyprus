@@ -73,6 +73,17 @@ def estimate(imported: float, exported: float, credit_in: float, rates: dict[str
                 fixed_fees, vat, res, base + vat + res)
 
 
+def project(bill: Bill, elapsed: float, rates: dict[str, float], fixed_fees: float) -> Bill:
+    """Project a part-period bill to the full period; `elapsed` is the fraction of the period with readings.
+
+    Only the kWh are scaled: the credit carried in and the fixed fees apply once per bill.
+    Too early in the period (2 % or less) the bill so far is returned unchanged.
+    """
+    if elapsed <= 0.02:
+        return bill
+    return estimate(bill.imported / elapsed, bill.exported / elapsed, bill.credit_in, rates, fixed_fees)
+
+
 def sum_between(hours: dict[datetime, float], start: datetime, end: datetime) -> float:
     """Sum hourly values with start <= hour < end."""
     return sum(v for h, v in hours.items() if start <= h < end)

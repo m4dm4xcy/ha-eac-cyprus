@@ -28,6 +28,21 @@ def test_bill_03_08_to_02_10_2026():  # €152.81 (other house)
          "publicServiceObligation": 0.00051, "resEsFund": 0.005}
     assert abs(billing.estimate(1165, 823, 0, r, 8.94).total - 152.81) < 0.05
 
+def test_projection_applies_credit_once():
+    r = {"electricityGeneration": 0.1789, "networkUsage": 0.0393, "fuelAdjustment": 0.08,
+         "publicServiceObligation": 0.00051, "resEsFund": 0.005}
+    # (import, export, credit) half-way through: credit covers all, part, or none of the usage; net exporter
+    for imp, exp, credit in ((400, 0, 500), (600, 0, 500), (600, 200, 0), (300, 500, 50)):
+        half = billing.estimate(imp, exp, credit, r, 8.94)
+        full = billing.estimate(2 * imp, 2 * exp, credit, r, 8.94)
+        assert abs(billing.project(half, 0.5, r, 8.94).total - full.total) < 1e-9
+    half = billing.estimate(400, 0, 500, r, 8.94)
+    assert round(billing.project(half, 0.5, r, 8.94).total, 2) == 125.88
+    assert billing.project(half, 1.0, r, 8.94) == half
+    for early in (0, 0.02):
+        assert billing.project(half, early, r, 8.94) == half
+
+
 def test_periods():
     p = billing.billing_period
     assert p(datetime(2026, 11, 7, tzinfo=TZ), 24, "odd")[0].date().isoformat() == "2026-09-24"

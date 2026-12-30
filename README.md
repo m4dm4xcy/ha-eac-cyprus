@@ -103,7 +103,7 @@ You can change the billing settings later under *Configure*.
 - **Data is a day late.** EAC publishes the readings the next day, so the Energy dashboard always shows up to yesterday. The integration checks every 6 hours.
 - **Net metering:** each exported kWh offsets an imported kWh, but the network charge and PSO are still paid on every imported kWh. Extra exports become credit units for the next bill. Credit is counted from the oldest complete billing period the integration downloaded (about 5 months back), assuming no credit before that.
 - **Cost history uses today's prices** for every hour, so older periods are an estimate, not what you actually paid.
-- The projected bill scales the energy part of the bill so far to the full period.
+- The projected bill scales the imported and exported kWh so far to the full period, then applies the carried-in credit and fixed fees once.
 - Your password is stored in Home Assistant's config entry, like any other integration that logs in to a cloud service.
 
 ## Ελληνικά
