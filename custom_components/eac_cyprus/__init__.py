@@ -10,6 +10,7 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
+from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
@@ -33,7 +34,15 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     def _entries() -> list[EacConfigEntry]:
         return [e for e in hass.config_entries.async_entries(DOMAIN) if e.state is ConfigEntryState.LOADED]
 
+    async def _require_admin(call: ServiceCall) -> None:
+        """Both actions make the portal do real work: only admins (and automations) may start them."""
+        if call.context.user_id:
+            user = await hass.auth.async_get_user(call.context.user_id)
+            if user is None or not user.is_admin:
+                raise Unauthorized(context=call.context)
+
     async def import_full_history(call: ServiceCall) -> ServiceResponse:
+        await _require_admin(call)
         result = {}
         for entry in _entries():
             result[entry.runtime_data.sp_id] = await entry.runtime_data.async_import_full_history()
@@ -45,6 +54,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         return result
 
     async def refresh(call: ServiceCall) -> None:
+        await _require_admin(call)
         for entry in _entries():
             await entry.runtime_data.async_request_refresh()
 

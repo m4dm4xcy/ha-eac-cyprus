@@ -86,6 +86,10 @@ def project(bill: Bill, elapsed: float, rates: dict[str, float], fixed_fees: flo
 
 def sum_between(hours: dict[datetime, float], start: datetime, end: datetime) -> float:
     """Sum hourly values with start <= hour < end."""
+    if not hours:
+        return 0.0
+    tz = next(iter(hours)).tzinfo  # comparing datetimes that share a tzinfo is much faster
+    start, end = start.astimezone(tz), end.astimezone(tz)
     return sum(v for h, v in hours.items() if start <= h < end)
 
 

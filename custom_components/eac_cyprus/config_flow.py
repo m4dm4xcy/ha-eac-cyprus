@@ -10,7 +10,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import callback
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
@@ -81,9 +81,14 @@ def options_schema(o: Mapping[str, Any]) -> vol.Schema:
 
 
 async def _login(hass, email: str, password: str) -> list[ServicePoint]:
-    client = EacClient(async_get_clientsession(hass), email, password)
-    await client.login()
-    return await client.service_points()
+    # own session, so portal cookies are never shared between accounts
+    session = async_create_clientsession(hass, auto_cleanup=False)
+    try:
+        client = EacClient(session, email, password)
+        await client.login()
+        return await client.service_points()
+    finally:
+        session.detach()
 
 
 class EacConfigFlow(ConfigFlow, domain=DOMAIN):

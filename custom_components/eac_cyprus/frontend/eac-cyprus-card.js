@@ -81,6 +81,8 @@ class EacCyprusCard extends HTMLElement {
   setConfig(config) {
     this._config = { view: "full", days: 30, months: 13, ...config };
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+    this._key = undefined; // redraw even if the sensor has not changed
+    if (this._hass) this.hass = this._hass;
   }
   static getStubConfig(hass) {
     return { entity: findOverview(hass) || "", view: "full" };
@@ -92,12 +94,12 @@ class EacCyprusCard extends HTMLElement {
     return { columns: 12, min_columns: 6 };
   }
   set hass(hass) {
+    this._hass = hass;
     const id = this._config.entity || findOverview(hass);
     const st = id && hass.states[id];
     const key = st ? st.last_updated + (hass.language || "") : "none";
     if (key === this._key) return;
     this._key = key;
-    this._hass = hass;
     this._render(st);
   }
 

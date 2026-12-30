@@ -64,6 +64,8 @@ Shows bill so far vs projected with period progress, imported/exported/billable 
 - `eac_cyprus.import_full_history` — download everything the portal has (up to 6 years) and rebuild the statistics from zero.
 - `eac_cyprus.refresh` — fetch now.
 
+Only administrators and automations can run them.
+
 ## Options
 
 Billing day/months, tariff, fixed fees, polling interval, data-stale threshold and an optional **known credit units** anchor (bill start date + kWh carried in, as printed on a bill) so credit is chained exactly instead of assuming 0.
@@ -101,8 +103,9 @@ You can change the billing settings later under *Configure*.
 ## Good to know
 
 - **Data is a day late.** EAC publishes the readings the next day, so the Energy dashboard always shows up to yesterday. The integration checks every 6 hours.
-- **Net metering:** each exported kWh offsets an imported kWh, but the network charge and PSO are still paid on every imported kWh. Extra exports become credit units for the next bill. Credit is counted from the oldest complete billing period the integration downloaded (about 5 months back), assuming no credit before that.
+- **Net metering:** each exported kWh offsets an imported kWh, but the network charge and PSO are still paid on every imported kWh. Extra exports become credit units for the next bill. Credit is counted from the oldest complete billing period the integration has readings for (about 13 months back on the first run), assuming no credit before that. Readings are kept in Home Assistant's statistics, so this does not change after a restart.
 - **Cost history uses today's prices** for every hour, so older periods are an estimate, not what you actually paid.
+- If the price API is down, the last known prices are used. Cost history is not written until real prices have been received once.
 - The projected bill scales the imported and exported kWh so far to the full period, then applies the carried-in credit and fixed fees once.
 - Your password is stored in Home Assistant's config entry, like any other integration that logs in to a cloud service.
 

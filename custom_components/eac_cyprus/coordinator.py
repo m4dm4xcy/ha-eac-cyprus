@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 import logging
@@ -20,11 +21,22 @@ from homeassistant.components.recorder.statistics import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, UnitOfEnergy
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers.aiohttp_client import async_create_clientsession, async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .api import TZ, EacAuthError, EacClient, EacError, Readings, fetch_rates, parse_xlsx
+from .api import (
+    TZ,
+    UTC,
+    EacAuthError,
+    EacClient,
+    EacError,
+    EacForbiddenError,
+    EacFormatError,
+    Readings,
+    fetch_rates,
+    parse_xlsx,
+)
 from .billing import (
     Bill,
     billing_period,
@@ -63,6 +75,7 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+MAX_FORBIDDEN = 3  # refused logins (HTTP 403) in a row before asking for the password again
 KINDS = (("consumption", "EAC grid consumption"), ("export", "EAC grid export"),
          ("cost", "EAC grid cost"), ("compensation", "EAC grid compensation"))
 
@@ -105,8 +118,14 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
         hours = float(entry.options.get(CONF_SCAN_HOURS, DEFAULT_SCAN_HOURS))
         super().__init__(hass, _LOGGER, config_entry=entry, name=DOMAIN, update_interval=timedelta(hours=hours))
         self.sp_id: str = entry.data[CONF_SERVICE_POINT]
-        self.client = EacClient(async_get_clientsession(hass), entry.data[CONF_EMAIL], entry.data[CONF_PASSWORD])
+        # own session, so portal cookies are never shared between accounts
+        self.client = EacClient(async_create_clientsession(hass), entry.data[CONF_EMAIL], entry.data[CONF_PASSWORD])
         self._first_run = True
+        self._lock = asyncio.Lock()  # one download/import at a time
+        self._forbidden = 0
+        self._live_rates: dict[str, float] | None = None
+        self._costs_pending = True  # the full window still has to be written with real prices
+        self._anchor_warned = False
         # hourly readings kept in memory between polls (UTC hour -> kWh)
         self._imp: dict[datetime, float] = {}
         self._exp: dict[datetime, float] = {}
@@ -122,34 +141,86 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
     async def _download(self, days: int, until: datetime | None = None) -> Readings:
         try:
             await self.client.login()
-            raw = await self.client.download_xlsx(self.sp_id, days, until)
+        except EacForbiddenError as err:
+            # Can be a temporary block. ConfigEntryAuthFailed stops polling, so be sure first.
+            self._forbidden += 1
+            if self._first_run or self._forbidden >= MAX_FORBIDDEN:
+                raise ConfigEntryAuthFailed(str(err)) from err
+            raise UpdateFailed(str(err)) from err
         except EacAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except EacError as err:
             raise UpdateFailed(str(err)) from err
-        return await self.hass.async_add_executor_job(parse_xlsx, raw)
+        self._forbidden = 0
+        try:
+            raw = await self.client.download_xlsx(self.sp_id, days, until)
+            return await self.hass.async_add_executor_job(parse_xlsx, raw)
+        except EacFormatError:
+            raise
+        except EacError as err:  # includes 401/403: the password was accepted a moment ago
+            raise UpdateFailed(str(err)) from err
+
+    async def _rates(self) -> tuple[dict[str, float], bool]:
+        """Current prices, else the last live ones, else the built-in fallback. Returns (rates, live)."""
+        rates, live = await fetch_rates(async_get_clientsession(self.hass), self._opt(CONF_TARIFF, DEFAULT_TARIFF))
+        if live:
+            self._live_rates = rates
+        return (self._live_rates or rates), live
 
     async def _async_update_data(self) -> EacData:
-        days = HISTORY_DAYS if self._first_run else REFRESH_DAYS
-        readings = await self._download(days)
+        async with self._lock:
+            return await self._update()
+
+    async def _update(self) -> EacData:
+        days = HISTORY_DAYS if self._first_run or self._costs_pending else REFRESH_DAYS
+        try:
+            readings = await self._download(days)
+        except EacFormatError as err:
+            raise UpdateFailed(str(err)) from err
+        if self._first_run:
+            await get_instance(self.hass).async_add_executor_job(self._load_history)
         self._imp.update(readings.imported)
         self._exp.update(readings.exported)
         self._imp = dict(sorted(self._imp.items()))
         self._exp = dict(sorted(self._exp.items()))
-        rates, live = await fetch_rates(async_get_clientsession(self.hass), self._opt(CONF_TARIFF, DEFAULT_TARIFF))
+        rates, live = await self._rates()
         p_imp, p_exp = kwh_prices(rates)
         if readings.imported:
             await self._import_all(readings.imported, readings.exported, p_imp, p_exp, reset=False)
+            if self._live_rates:
+                self._costs_pending = False
         self._first_run = False
-        return self._build(rates, live, p_imp, p_exp)
+        return await self.hass.async_add_executor_job(self._build, rates, live, p_imp, p_exp)
+
+    def _load_history(self) -> None:
+        """Reload the readings already in the recorder, so credit and past bills survive a restart."""
+        start = datetime.now(UTC) - timedelta(days=366 * FULL_HISTORY_YEARS)
+        ids = {self.stat_id("consumption"): self._imp, self.stat_id("export"): self._exp}
+        rows = statistics_during_period(self.hass, start, None, set(ids), "hour", None, {"state"})
+        for sid, target in ids.items():
+            for row in rows.get(sid, []):
+                if row.get("state") is not None:
+                    target[datetime.fromtimestamp(row["start"], UTC)] = float(row["state"])
 
     async def async_import_full_history(self) -> dict:
         """Download everything the portal has (year by year) and rewrite all statistics from zero."""
+        async with self._lock:
+            return await self._import_full_history()
+
+    async def _import_full_history(self) -> dict:
+        rates, live = await self._rates()
+        if not self._live_rates:
+            raise HomeAssistantError("Electricity prices are not available now; full history not imported. Try again later")
         imp: dict[datetime, float] = {}
         exp: dict[datetime, float] = {}
         until = datetime.now(TZ)
         for _ in range(FULL_HISTORY_YEARS):
-            r = await self._download(366, until)
+            try:
+                r = await self._download(366, until)
+            except EacFormatError as err:
+                if imp:  # a year before the first reading may have no interval sheet
+                    break
+                raise UpdateFailed(str(err)) from err
             if not r.imported:
                 break
             imp.update(r.imported)
@@ -158,14 +229,14 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
         imp, exp = dict(sorted(imp.items())), dict(sorted(exp.items()))
         if not imp:
             return {"hours": 0}
-        rates, _ = await fetch_rates(async_get_clientsession(self.hass), self._opt(CONF_TARIFF, DEFAULT_TARIFF))
         p_imp, p_exp = kwh_prices(rates)
         await self._import_all(imp, exp, p_imp, p_exp, reset=True)
         self._imp.update(imp)
         self._exp.update(exp)
         self._imp = dict(sorted(self._imp.items()))
         self._exp = dict(sorted(self._exp.items()))
-        self.async_set_updated_data(self._build(rates, True, p_imp, p_exp))
+        self._costs_pending = False
+        self.async_set_updated_data(await self.hass.async_add_executor_job(self._build, rates, live, p_imp, p_exp))
         first = next(iter(imp)).astimezone(TZ).date().isoformat()
         return {"hours": len(imp), "from": first, "import_kwh": round(sum(imp.values()), 1),
                 "export_kwh": round(sum(exp.values()), 1)}
@@ -173,6 +244,9 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
     async def _import_all(self, imp, exp, p_imp: float, p_exp: float, reset: bool) -> None:
         await self._import(imp, "consumption", UnitOfEnergy.KILO_WATT_HOUR, 1.0, reset)
         await self._import(exp, "export", UnitOfEnergy.KILO_WATT_HOUR, 1.0, reset)
+        if not self._live_rates:
+            _LOGGER.warning("No live electricity prices yet: cost statistics are not updated")
+            return
         await self._import(imp, "cost", "EUR", p_imp, reset)
         await self._import(exp, "compensation", "EUR", p_exp, reset)
 
@@ -216,6 +290,13 @@ class EacCoordinator(DataUpdateCoordinator[EacData]):
             try:
                 d = date.fromisoformat(str(anchor))
                 start, _ = billing_period(datetime(d.year, d.month, d.day, 12, tzinfo=TZ), day, months)
+                if not self._anchor_warned and self._imp and start < next(iter(self._imp)):
+                    self._anchor_warned = True
+                    _LOGGER.warning(
+                        "Known credit starts on %s but readings start on %s, so credit units are not reliable. "
+                        "Run eac_cyprus.import_full_history or use a newer bill",
+                        start.date(), next(iter(self._imp)).astimezone(TZ).date(),
+                    )
                 return start, float(self._opt(CONF_CREDIT_KWH, 0) or 0)
             except ValueError:
                 _LOGGER.warning("Ignoring invalid credit anchor date %s", anchor)
